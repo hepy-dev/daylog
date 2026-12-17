@@ -1,0 +1,252 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "../theme/tokens.css";
+@import "../theme/mapping.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    color-scheme: light;
+    overflow-x: clip;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    overflow-x: clip;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+.daylog-glass {
+  background-color: var(--glass-bg);
+  border-color: var(--glass-border);
+  backdrop-filter: blur(var(--ui-blur-md));
+  -webkit-backdrop-filter: blur(var(--ui-blur-md));
+}
+
+/* Smooth GPU-composited sliding segmented control (zero inline styles) */
+.daylog-segment-track {
+  position: relative;
+  background-color: var(--surface-sunken);
+  box-shadow: inset 0 1px 2px color-mix(in oklch, var(--foreground) 6%, transparent);
+}
+
+.daylog-segment-thumb {
+  position: absolute;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  left: 0.25rem;
+  border-radius: calc(var(--radius) * 0.65);
+  background-color: var(--card);
+  box-shadow: var(--ui-shadow-sm);
+  pointer-events: none;
+  transition:
+    transform var(--ui-dur-base) var(--ui-ease-out),
+    opacity var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.daylog-segment-track[data-count="2"] .daylog-segment-thumb {
+  width: calc((100% - 0.5rem) / 2);
+}
+
+.daylog-segment-track[data-count="3"] .daylog-segment-thumb {
+  width: calc((100% - 0.5rem) / 3);
+}
+
+.daylog-segment-track[data-index="0"] .daylog-segment-thumb {
+  transform: translateX(0%);
+}
+
+.daylog-segment-track[data-index="1"] .daylog-segment-thumb {
+  transform: translateX(100%);
+}
+
+.daylog-segment-track[data-index="2"] .daylog-segment-thumb {
+  transform: translateX(200%);
+}
+
+.daylog-segment-track[data-ready="false"] .daylog-segment-thumb {
+  opacity: 0;
+}
+
+/* Connected split toolbar button */
+.daylog-split-group {
+  background-color: var(--card);
+  border-color: var(--border-control);
+  box-shadow: var(--ui-shadow-sm);
+}
+
+/* Period card visual hierarchy: active focus vs populated vs quiet empty */
+.daylog-period-current {
+  background-color: var(--card);
+  border-color: color-mix(in oklch, var(--brand) 26%, var(--border));
+  box-shadow: var(--ui-shadow-sm);
+}
+
+.daylog-period-quiet {
+  background-color: color-mix(in oklch, var(--card) 58%, var(--background));
+}
+
+.daylog-period-quiet:hover,
+.daylog-period-quiet:focus-within {
+  background-color: color-mix(in oklch, var(--card) 85%, var(--background));
+}
+
+/* Whisper-quiet paper-embedded composer bar */
+.daylog-composer {
+  background-color: color-mix(in oklch, var(--foreground) 3%, transparent);
+  border-color: transparent;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-out),
+    border-color var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.daylog-composer:hover {
+  background-color: color-mix(in oklch, var(--foreground) 4.5%, transparent);
+}
+
+.daylog-composer:focus-within {
+  background-color: var(--card);
+  border-color: color-mix(in oklch, var(--brand) 38%, var(--border-control));
+}
+
+/* Tactile todo checkbox micro-feel */
+.daylog-todo-check {
+  border-color: var(--border-control);
+  background-color: var(--card);
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-out),
+    background-color var(--ui-dur-fast) var(--ui-ease-out),
+    transform var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.daylog-todo-check:hover {
+  border-color: var(--brand);
+  background-color: var(--brand-soft);
+}
+
+.daylog-todo-check[data-state="completing"] {
+  border-color: var(--brand);
+  background-color: var(--brand);
+  color: var(--brand-foreground);
+  transform: scale(1.06);
+}
+
+.daylog-todo-check[data-state="done"] {
+  border-color: color-mix(in oklch, var(--brand) 42%, var(--border-control));
+  background-color: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* Prominent yet restrained daily routine reminder banner */
+.daylog-daily-reminder {
+  background-color: color-mix(in oklch, var(--brand) 7%, var(--card));
+  border-color: color-mix(in oklch, var(--brand) 30%, var(--border));
+  box-shadow: var(--ui-shadow-sm);
+}
+
+.daylog-daily-reminder[data-urgency="evening"] {
+  background-color: color-mix(in oklch, var(--warning) 10%, var(--card));
+  border-color: color-mix(in oklch, var(--warning) 44%, var(--border));
+}
+
+.daylog-daily-pill {
+  background-color: var(--card);
+  border-color: color-mix(in oklch, var(--brand) 24%, var(--border-control));
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-out),
+    background-color var(--ui-dur-fast) var(--ui-ease-out),
+    opacity var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.daylog-daily-pill:hover {
+  border-color: var(--brand);
+  background-color: color-mix(in oklch, var(--brand) 9%, var(--card));
+}
+
+.daylog-daily-reminder[data-urgency="evening"] .daylog-daily-pill {
+  border-color: color-mix(in oklch, var(--warning) 32%, var(--border-control));
+}
+
+.daylog-daily-reminder[data-urgency="evening"] .daylog-daily-pill:hover {
+  border-color: var(--warning);
+  background-color: color-mix(in oklch, var(--warning) 14%, var(--card));
+}
+
+.daylog-daily-badge {
+  background-color: var(--brand-soft);
+  color: var(--brand);
+}
+
+.daylog-daily-reminder[data-urgency="evening"] .daylog-daily-badge {
+  background-color: color-mix(in oklch, var(--warning) 16%, transparent);
+  color: var(--warning);
+}
+
+.daylog-daily-toggle {
+  border-color: color-mix(in oklch, var(--brand) 36%, var(--border-control));
+  background-color: var(--brand-soft);
+  color: var(--brand);
+}
+
+.daylog-daily-toggle:hover {
+  background-color: color-mix(in oklch, var(--brand) 16%, transparent);
+  color: var(--brand);
+}
+
+.daylog-tag {
+  background-color: color-mix(in oklch, var(--foreground) 5.5%, transparent);
+  color: var(--foreground-secondary);
+}
+
+.daylog-tag:hover {
+  background-color: var(--brand-soft);
+  color: var(--brand);
+}
+
+.daylog-tag-active {
+  background-color: var(--brand);
+  color: var(--brand-foreground);
+}
+
+.daylog-toast {
+  background-color: var(--popover);
+  border-color: var(--border-control);
+  box-shadow: var(--ui-shadow-md);
+  transition-property: opacity, transform;
+  transition-duration: var(--ui-dur-base);
+  transition-timing-function: var(--ui-ease-out);
+}
+
+.daylog-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@keyframes daylog-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.daylog-enter {
+  animation: daylog-fade-in var(--ui-dur-fast) var(--ui-ease-out);
+}
