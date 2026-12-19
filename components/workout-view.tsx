@@ -30,6 +30,8 @@ const SPLIT_FILL_VARS: Record<WorkoutSplit, string> = {
   legs: "var(--success)",
 }
 
+const HEATMAP_WEEKDAY_LABELS = ["一", "", "", "四", "", "", "日"]
+
 function formatDaysAgo(daysAgo: number): string {
   if (daysAgo === 0) return "今天"
   if (daysAgo === 1) return "昨天"
@@ -284,31 +286,47 @@ export function WorkoutView({
         </div>
 
         <div className="overflow-x-auto pb-1">
-          <div
-            className="mx-auto grid w-fit grid-flow-col grid-rows-7 gap-1.5 sm:gap-2"
-            role="group"
-            aria-label="近 12 周训练日历格子"
-          >
-            {stats.heatmapCells.map((cell) => {
-              const splitLabel = cell.split
-                ? WORKOUT_SPLIT_LABELS[cell.split]
-                : "休息"
-              return (
-                <Button
-                  key={cell.date}
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  data-split={cell.split ?? undefined}
-                  data-today={cell.isToday ? "true" : undefined}
-                  data-future={cell.isFuture ? "true" : undefined}
-                  aria-label={`${cell.date}：${splitLabel}`}
-                  title={`${cell.date} · ${splitLabel}`}
-                  className="daylog-heatmap-cell size-4 min-w-0 rounded-sm p-0 sm:size-6"
-                  onClick={() => onSelectDate(cell.date)}
-                />
-              )
-            })}
+          <div className="mx-auto flex w-fit items-stretch gap-2">
+            <div
+              aria-hidden="true"
+              className="grid grid-rows-7 gap-1.5 sm:gap-2"
+            >
+              {HEATMAP_WEEKDAY_LABELS.map((label, idx) => (
+                <span
+                  key={idx}
+                  className="flex h-4 items-center justify-end pr-0.5 text-xs leading-none text-muted-foreground sm:h-6"
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+
+            <div
+              className="grid w-fit grid-flow-col grid-rows-7 gap-1.5 sm:gap-2"
+              role="group"
+              aria-label="近 12 周训练日历格子"
+            >
+              {stats.heatmapCells.map((cell) => {
+                const splitLabel = cell.split
+                  ? WORKOUT_SPLIT_LABELS[cell.split]
+                  : "休息"
+                return (
+                  <Button
+                    key={cell.date}
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    data-split={cell.split ?? undefined}
+                    data-today={cell.isToday ? "true" : undefined}
+                    data-future={cell.isFuture ? "true" : undefined}
+                    aria-label={`${cell.date}：${splitLabel}`}
+                    title={`${cell.date} · ${splitLabel}`}
+                    className="daylog-heatmap-cell size-4 min-w-0 rounded-sm p-0 sm:size-6"
+                    onClick={() => onSelectDate(cell.date)}
+                  />
+                )
+              })}
+            </div>
           </div>
         </div>
       </div>

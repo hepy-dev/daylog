@@ -329,10 +329,10 @@
 .daylog-heatmap-cell {
   border: 1px solid color-mix(in oklch, var(--foreground) 8%, transparent);
   background-color: color-mix(in oklch, var(--surface-sunken) 70%, var(--card));
+  background-clip: border-box;
   transition:
     transform var(--ui-dur-fast) var(--ui-ease-out),
-    opacity var(--ui-dur-fast) var(--ui-ease-out),
-    border-color var(--ui-dur-fast) var(--ui-ease-out);
+    opacity var(--ui-dur-fast) var(--ui-ease-out);
 }
 
 .daylog-heatmap-cell:hover {
@@ -342,24 +342,26 @@
 
 .daylog-heatmap-cell[data-split="chest"],
 .daylog-heatmap-cell[data-split="chest"]:hover {
-  border-color: color-mix(in oklch, var(--brand) 30%, transparent);
-  background-color: color-mix(in oklch, var(--brand) 78%, var(--card));
+  border-color: transparent;
+  background-color: var(--brand);
 }
 
 .daylog-heatmap-cell[data-split="back"],
 .daylog-heatmap-cell[data-split="back"]:hover {
-  border-color: color-mix(in oklch, var(--info) 30%, transparent);
-  background-color: color-mix(in oklch, var(--info) 78%, var(--card));
+  border-color: transparent;
+  background-color: var(--info);
 }
 
 .daylog-heatmap-cell[data-split="legs"],
 .daylog-heatmap-cell[data-split="legs"]:hover {
-  border-color: color-mix(in oklch, var(--success) 30%, transparent);
-  background-color: color-mix(in oklch, var(--success) 78%, var(--card));
+  border-color: transparent;
+  background-color: var(--success);
 }
 
 .daylog-heatmap-cell[data-today="true"] {
-  box-shadow: 0 0 0 1.5px var(--foreground);
+  box-shadow:
+    0 0 0 1px var(--card),
+    0 0 0 2px color-mix(in oklch, var(--foreground) 55%, transparent);
 }
 
 .daylog-heatmap-cell[data-future="true"] {
