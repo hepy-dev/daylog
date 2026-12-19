@@ -46,6 +46,45 @@ impl TodoRecurrence {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkoutSplit {
+    Chest,
+    Back,
+    Legs,
+}
+
+impl WorkoutSplit {
+    pub fn label(self) -> &'static str {
+        match self {
+            WorkoutSplit::Chest => "胸",
+            WorkoutSplit::Back => "背",
+            WorkoutSplit::Legs => "腿",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "chest" => Some(WorkoutSplit::Chest),
+            "back" => Some(WorkoutSplit::Back),
+            "legs" => Some(WorkoutSplit::Legs),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkoutSession {
+    pub id: String,
+    pub date: String,
+    pub split: WorkoutSplit,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaylogSettings {
@@ -129,6 +168,8 @@ pub struct DaylogStore {
     pub todos: Vec<TodoItem>,
     pub entries: Vec<LogEntry>,
     pub days: BTreeMap<String, DayMeta>,
+    #[serde(default)]
+    pub workouts: Vec<WorkoutSession>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

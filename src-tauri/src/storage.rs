@@ -202,6 +202,17 @@ fn sync_markdown_mirrors(
         }
     }
 
+    for workout in &store.workouts {
+        let month: String = workout.date.chars().take(7).collect();
+        dates_by_month
+            .entry(month.clone())
+            .or_default()
+            .insert(workout.date.clone());
+        if touched_months.is_none() {
+            months.insert(month);
+        }
+    }
+
     reject_symlink(markdown_dir)?;
     fs::create_dir_all(markdown_dir)
         .map_err(|e| DaylogError::Io(format!("创建 Markdown 目录失败：{e}")))?;
@@ -342,7 +353,7 @@ mod tests {
     use super::*;
     use crate::markdown::{build_export_content, format_day_markdown};
     use crate::model::TodoRecurrence;
-    use crate::utils::extract_tags;
+    use crate::utils::{extract_tags, validate_and_parse_backup_store};
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -426,7 +437,7 @@ mod tests {
         assert!(md_content.contains("1. 完善 #Release 发布说明（延续第 2 次）"));
         assert!(md_content.contains("> 今日一句：今天节奏稳定，主线推进顺利。"));
 
-        let day_md = format_day_markdown("2026-12-09", &continued.store.entries, "今天节奏稳定");
+        let day_md = format_day_markdown("2026-12-09", &continued.store.entries, "今天节奏稳定", None);
         assert!(day_md.contains("### 下午\n1. 完善 #Release 发布说明"));
     }
 
@@ -825,5 +836,208 @@ mod tests {
             let actual = fs::read_to_string(copy_dir.join("markdown").join(&name)).unwrap();
             assert_eq!(actual, expected, "Markdown mismatch for {name}");
         }
+    }
+
+    #[test]
+    fn reorder_todos_within_group_and_reject_cross_group() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        run_mutate(
+            json!({ "type": "addTodo", "texts": ["普通C", "普通B", "普通A"] }),
+            dir,
+        )
+        .unwrap();
+        let after_normal = run_mutate(
+            json!({ "type": "addTodo", "texts": ["循环2", "循环1"], "recurrence": "daily" }),
+            dir,
+        )
+        .unwrap();
+
+        let daily_ids: Vec<String> = after_normal
+            .store
+            .todos
+            .iter()
+            .filter(|t| t.is_daily())
+            .map(|t| t.id.clone())
+            .collect();
+        let normal_ids: Vec<String> = after_normal
+            .store
+            .todos
+            .iter()
+            .filter(|t| !t.is_daily())
+            .map(|t| t.id.clone())
+            .collect();
+
+        // Mark one normal todo completed; reordering remaining active todos keeps it intact.
+        let done_id = normal_ids[2].clone();
+        run_mutate(
+            json!({ "type": "toggleTodo", "id": done_id, "done": true }),
+            dir,
+        )
+        .unwrap();
+
+        let reordered = run_mutate(
+            json!({
+                "type": "reorderTodos",
+                "group": "normal",
+                "orderedIds": [normal_ids[1], normal_ids[0]]
+            }),
+            dir,
+        )
+        .unwrap();
+        let active_after: Vec<&str> = reordered
+            .store
+            .todos
+            .iter()
+            .filter(|t| !t.is_daily() && !t.done)
+            .map(|t| t.text.as_str())
+            .collect();
+        assert_eq!(active_after, vec!["普通B", "普通C"]);
+        assert!(reordered.store.todos.iter().any(|t| t.id == done_id && t.done));
+
+        let reordered_daily = run_mutate(
+            json!({
+                "type": "reorderTodos",
+                "group": "daily",
+                "orderedIds": [daily_ids[1], daily_ids[0]]
+            }),
+            dir,
+        )
+        .unwrap();
+        let daily_after: Vec<&str> = reordered_daily
+            .store
+            .todos
+            .iter()
+            .filter(|t| t.is_daily())
+            .map(|t| t.text.as_str())
+            .collect();
+        assert_eq!(daily_after, vec!["循环1", "循环2"]);
+
+        let cross_err = run_mutate(
+            json!({
+                "type": "reorderTodos",
+                "group": "daily",
+                "orderedIds": [daily_ids[0], normal_ids[0]]
+            }),
+            dir,
+        )
+        .unwrap_err();
+        assert!(cross_err.to_string().contains("跨分组"));
+
+        let dup_err = run_mutate(
+            json!({
+                "type": "reorderTodos",
+                "group": "daily",
+                "orderedIds": [daily_ids[0], daily_ids[0]]
+            }),
+            dir,
+        )
+        .unwrap_err();
+        assert!(dup_err.to_string().contains("重复"));
+    }
+
+    #[test]
+    fn workout_crud_markdown_mirror_and_backup_validation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let created = run_mutate(
+            json!({
+                "type": "setWorkout",
+                "date": "2026-11-05",
+                "split": "chest",
+                "note": "卧推状态不错"
+            }),
+            dir,
+        )
+        .unwrap();
+        assert_eq!(created.store.workouts.len(), 1);
+        let original = created.store.workouts[0].clone();
+
+        // Switching split without sending note preserves the existing note.
+        let switched = run_mutate(
+            json!({
+                "type": "setWorkout",
+                "date": "2026-11-05",
+                "split": "back"
+            }),
+            dir,
+        )
+        .unwrap();
+        assert_eq!(switched.store.workouts.len(), 1);
+        assert_eq!(switched.store.workouts[0].note.as_deref(), Some("卧推状态不错"));
+
+        let md_path = dir.join("markdown").join("2026-11.md");
+        let md_content = fs::read_to_string(&md_path).unwrap();
+        assert!(md_content.contains("## 2026-11-05（周四）"));
+        assert!(md_content.contains("> 今日训练：背（卧推状态不错）"));
+
+        let (_name, all_md) = build_export_content(&switched.store, "markdown-all", Some("2026-11-05"));
+        assert!(all_md.contains("> 今日训练：背（卧推状态不错）"));
+
+        // Clearing note with empty string removes note field.
+        let cleared_note = run_mutate(
+            json!({
+                "type": "setWorkout",
+                "date": "2026-11-05",
+                "split": "legs",
+                "note": "   "
+            }),
+            dir,
+        )
+        .unwrap();
+        assert_eq!(cleared_note.store.workouts[0].note, None);
+        let md_no_note = fs::read_to_string(&md_path).unwrap();
+        assert!(md_no_note.contains("> 今日训练：腿\n") || md_no_note.ends_with("> 今日训练：腿\n"));
+
+        // Deleting workout removes empty month mirror; restore brings it back.
+        let deleted = run_mutate(
+            json!({ "type": "deleteWorkout", "date": "2026-11-05" }),
+            dir,
+        )
+        .unwrap();
+        assert!(deleted.store.workouts.is_empty());
+        assert!(!md_path.exists());
+
+        let restored = run_mutate(
+            json!({ "type": "restoreWorkout", "workout": original }),
+            dir,
+        )
+        .unwrap();
+        assert_eq!(restored.store.workouts.len(), 1);
+        assert!(md_path.exists());
+
+        // Legacy backup without workouts remains valid; duplicate workout dates fail.
+        let legacy_ok = validate_and_parse_backup_store(&json!({
+            "schemaVersion": 1,
+            "entries": [],
+            "todos": [],
+            "days": {}
+        }));
+        assert!(legacy_ok.is_ok());
+
+        let dup_date_err = validate_and_parse_backup_store(&json!({
+            "schemaVersion": 1,
+            "entries": [],
+            "todos": [],
+            "days": {},
+            "workouts": [
+                { "id": "w1", "date": "2026-11-05", "split": "chest" },
+                { "id": "w2", "date": "2026-11-05", "split": "back" }
+            ]
+        }));
+        assert!(dup_date_err.is_err());
+
+        let bad_split_err = validate_and_parse_backup_store(&json!({
+            "schemaVersion": 1,
+            "entries": [],
+            "todos": [],
+            "days": {},
+            "workouts": [
+                { "id": "w1", "date": "2026-11-05", "split": "arms" }
+            ]
+        }));
+        assert!(bad_split_err.is_err());
     }
 }

@@ -4,12 +4,13 @@ import * as React from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import type { DaylogStore } from "@/lib/daylog/types"
+import type { DaylogStore, WorkoutSession } from "@/lib/daylog/types"
 import {
   formatShortDate,
   getDateRailBuckets,
   getRelativeDateLabel,
   parseDateKey,
+  WORKOUT_SPLIT_LABELS,
 } from "@/lib/daylog/utils"
 
 const WEEKDAYS_SHORT = ["日", "一", "二", "三", "四", "五", "六"]
@@ -49,14 +50,26 @@ export function DateRail({
     return map
   }, [store.entries])
 
+  const workoutsByDate = React.useMemo(() => {
+    const map = new Map<string, WorkoutSession>()
+    for (const workout of store.workouts ?? []) {
+      map.set(workout.date, workout)
+    }
+    return map
+  }, [store.workouts])
+
   const { recentDates, olderDates } = React.useMemo(
     () =>
       getDateRailBuckets(
-        { entries: store.entries, days: store.days },
+        {
+          entries: store.entries,
+          days: store.days,
+          workouts: store.workouts ?? [],
+        },
         todayKey,
         selectedDate
       ),
-    [store.entries, store.days, todayKey, selectedDate]
+    [store.entries, store.days, store.workouts, todayKey, selectedDate]
   )
 
   const monthGroups = React.useMemo<MonthGroup[]>(() => {
@@ -97,6 +110,7 @@ export function DateRail({
   function renderDateRow(dateKey: string, indented = false) {
     const isActive = dateKey === selectedDate
     const count = countsByDate.get(dateKey) ?? 0
+    const workout = workoutsByDate.get(dateKey)
     const hasReflection = Boolean(store.days[dateKey]?.reflection?.trim())
     const relative = getRelativeDateLabel(dateKey, todayKey)
     const weekday = `周${WEEKDAYS_SHORT[parseDateKey(dateKey).getDay()] ?? ""}`
@@ -133,6 +147,17 @@ export function DateRail({
           </span>
 
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+            {workout && (
+              <span
+                data-split={workout.split}
+                title={`已练${WORKOUT_SPLIT_LABELS[workout.split]}`}
+                className="daylog-split-dot size-1.5 shrink-0 rounded-full"
+              >
+                <span className="sr-only">
+                  已练{WORKOUT_SPLIT_LABELS[workout.split]}
+                </span>
+              </span>
+            )}
             {count > 0 ? (
               <span>{count} 条</span>
             ) : hasReflection ? (

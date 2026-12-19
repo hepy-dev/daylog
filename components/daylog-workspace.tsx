@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Dumbbell,
   Hash,
   Repeat,
   Search,
@@ -17,6 +18,8 @@ import { PeriodSection } from "@/components/period-section"
 import { SearchDialog } from "@/components/search-dialog"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { TodoPanel } from "@/components/todo-panel"
+import { WorkoutStrip } from "@/components/workout-strip"
+import { WorkoutView } from "@/components/workout-view"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
@@ -38,6 +41,9 @@ import type {
   PeriodKey,
   TodoItem,
   TodoRecurrence,
+  TodoSortGroup,
+  WorkoutSession,
+  WorkoutSplit,
 } from "@/lib/daylog/types"
 import {
   collectAllTags,
@@ -46,11 +52,13 @@ import {
   formatShortDate,
   getCurrentPeriod,
   getRelativeDateLabel,
+  getWorkoutByDate,
   isDailyTodo,
   isTodoDoneOnDate,
   PERIOD_LABELS,
   PERIOD_ORDER,
   shiftDateKey,
+  WORKOUT_SPLIT_LABELS,
 } from "@/lib/daylog/utils"
 
 interface ToastState {
@@ -81,6 +89,9 @@ export function DaylogWorkspace({
     getCurrentPeriod(new Date(), payload.store.settings)
   )
   const [activeTag, setActiveTag] = React.useState<string | null>(null)
+  const [viewMode, setViewMode] = React.useState<"journal" | "workouts">(
+    "journal"
+  )
   const [mobileTab, setMobileTab] = React.useState<"journal" | "todos">("journal")
   const [mobileSheetOpen, setMobileSheetOpen] = React.useState(false)
   const [searchOpen, setSearchOpen] = React.useState(false)
@@ -243,6 +254,10 @@ export function DaylogWorkspace({
   const relativeDate = getRelativeDateLabel(selectedDate, todayKey)
   const selectedDateLabel = relativeDate || formatShortDate(selectedDate)
   const isViewingToday = selectedDate === todayKey
+  const selectedWorkout = React.useMemo(
+    () => getWorkoutByDate(store.workouts, selectedDate),
+    [store.workouts, selectedDate]
+  )
 
   async function handleAddEntries(period: PeriodKey, texts: string[]): Promise<boolean> {
     const updated = await dispatchAction({
@@ -465,17 +480,64 @@ export function DaylogWorkspace({
     }
   }
 
+  async function handleReorderTodos(
+    group: TodoSortGroup,
+    orderedIds: string[]
+  ) {
+    await dispatchAction({ type: "reorderTodos", group, orderedIds })
+  }
+
+  async function handleSetWorkout(
+    date: string,
+    split: WorkoutSplit,
+    note?: string | null
+  ): Promise<boolean> {
+    const action: DaylogAction =
+      note === undefined
+        ? { type: "setWorkout", date, split }
+        : { type: "setWorkout", date, split, note }
+    const updated = await dispatchAction(action)
+    if (updated && note === undefined) {
+      const dateLabel = getRelativeDateLabel(date, todayKey) || formatShortDate(date)
+      showToast(`已记录${dateLabel}训练：${WORKOUT_SPLIT_LABELS[split]}`)
+    }
+    return updated !== null
+  }
+
+  async function handleDeleteWorkout(workout: WorkoutSession) {
+    const updated = await dispatchAction({
+      type: "deleteWorkout",
+      date: workout.date,
+    })
+    if (updated) {
+      showToast("已取消该日训练打卡", {
+        actionLabel: "撤销",
+        onAction: () => {
+          void dispatchAction({ type: "restoreWorkout", workout })
+        },
+      })
+    }
+  }
+
   function handleSelectDate(dateKey: string) {
     setActiveTag(null)
+    setViewMode("journal")
     setSelectedDate(dateKey)
     setMobileTab("journal")
     setMobileSheetOpen(false)
   }
 
   function handleSelectTag(tag: string) {
+    setViewMode("journal")
     setActiveTag((prev) => (prev === tag ? null : tag))
     setMobileTab("journal")
     setMobileSheetOpen(false)
+  }
+
+  function handleToggleWorkoutsView() {
+    setActiveTag(null)
+    setMobileTab("journal")
+    setViewMode((prev) => (prev === "workouts" ? "journal" : "workouts"))
   }
 
   return (
@@ -519,7 +581,8 @@ export function DaylogWorkspace({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-9 gap-2 px-2 text-sm font-semibold text-foreground sm:h-8"
+              className="h-10 gap-2 px-2.5 text-sm font-semibold text-foreground sm:h-8 sm:px-2"
+              aria-label="回到今天（Daylog）"
               onClick={() => handleSelectDate(todayKey)}
             >
               <svg
@@ -543,11 +606,28 @@ export function DaylogWorkspace({
                   fillOpacity="0.45"
                 />
               </svg>
-              <span>Daylog</span>
+              <span className="hidden sm:inline">Daylog</span>
             </Button>
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-pressed={viewMode === "workouts"}
+              className={
+                viewMode === "workouts"
+                  ? "h-10 gap-1.5 bg-brand-soft px-2.5 text-brand hover:bg-brand-soft hover:text-brand sm:h-8"
+                  : "h-10 gap-1.5 px-2.5 text-foreground-secondary sm:h-8"
+              }
+              aria-label="训练记录与统计"
+              onClick={handleToggleWorkoutsView}
+            >
+              <Dumbbell aria-hidden="true" className="size-4" />
+              <span className="hidden sm:inline">训练</span>
+            </Button>
+
             <Button
               type="button"
               variant="ghost"
@@ -622,6 +702,7 @@ export function DaylogWorkspace({
               onDeleteTodo={handleDeleteTodo}
               onLogTodoToPeriod={handleLogTodoToPeriod}
               onClearCompleted={handleClearCompleted}
+              onReorderTodos={handleReorderTodos}
               onSelectTag={handleSelectTag}
             />
           </div>
@@ -696,9 +777,20 @@ export function DaylogWorkspace({
                   onDeleteTodo={handleDeleteTodo}
                   onLogTodoToPeriod={handleLogTodoToPeriod}
                   onClearCompleted={handleClearCompleted}
+                  onReorderTodos={handleReorderTodos}
                   onSelectTag={handleSelectTag}
                 />
               </div>
+            ) : viewMode === "workouts" ? (
+              <WorkoutView
+                workouts={store.workouts ?? []}
+                todayKey={todayKey}
+                busy={busy}
+                onSelectDate={handleSelectDate}
+                onSetWorkout={handleSetWorkout}
+                onDeleteWorkout={handleDeleteWorkout}
+                onClose={() => setViewMode("journal")}
+              />
             ) : activeTag ? (
               <section aria-label={`标签 ${activeTag} 脉络`} className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -856,6 +948,16 @@ export function DaylogWorkspace({
                     ))}
                   </div>
                 )}
+
+                <WorkoutStrip
+                  key={selectedDate}
+                  dateKey={selectedDate}
+                  label={isViewingToday ? "今日训练" : `${selectedDateLabel}训练`}
+                  workout={selectedWorkout}
+                  busy={busy}
+                  onSetWorkout={handleSetWorkout}
+                  onDeleteWorkout={handleDeleteWorkout}
+                />
 
                 {isViewingToday && pendingDailyTodos.length > 0 && (
                   <section

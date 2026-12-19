@@ -5,6 +5,8 @@ import type {
   PeriodKey,
   TodoItem,
   TodoRecurrence,
+  WorkoutSession,
+  WorkoutSplit,
 } from "./types"
 
 export const PERIOD_ORDER: PeriodKey[] = ["morning", "afternoon", "evening"]
@@ -13,6 +15,14 @@ export const PERIOD_LABELS: Record<PeriodKey, string> = {
   morning: "早上",
   afternoon: "下午",
   evening: "晚上",
+}
+
+export const WORKOUT_SPLIT_ORDER: WorkoutSplit[] = ["chest", "back", "legs"]
+
+export const WORKOUT_SPLIT_LABELS: Record<WorkoutSplit, string> = {
+  chest: "胸",
+  back: "背",
+  legs: "腿",
 }
 
 export const DEFAULT_SETTINGS: DaylogSettings = {
@@ -33,6 +43,7 @@ export function createEmptyStore(nowIso = new Date().toISOString()): DaylogStore
     todos: [],
     entries: [],
     days: {},
+    workouts: [],
   }
 }
 
@@ -46,6 +57,156 @@ export function isValidPeriod(value: unknown): value is PeriodKey {
 
 export function isValidTodoRecurrence(value: unknown): value is TodoRecurrence {
   return value === "daily"
+}
+
+export function isValidWorkoutSplit(value: unknown): value is WorkoutSplit {
+  return value === "chest" || value === "back" || value === "legs"
+}
+
+export function getWorkoutByDate(
+  workouts: WorkoutSession[] | undefined,
+  dateKey: string
+): WorkoutSession | null {
+  if (!workouts) return null
+  return workouts.find((item) => item.date === dateKey) ?? null
+}
+
+export function moveItemInOrder(
+  ids: string[],
+  activeId: string,
+  overId: string,
+  position: "before" | "after"
+): string[] {
+  if (activeId === overId) return ids
+  const activeIdx = ids.indexOf(activeId)
+  const overIdx = ids.indexOf(overId)
+  if (activeIdx < 0 || overIdx < 0) return ids
+  const remaining = ids.filter((id) => id !== activeId)
+  const targetIdx = remaining.indexOf(overId)
+  const insertAt = position === "after" ? targetIdx + 1 : targetIdx
+  remaining.splice(insertAt, 0, activeId)
+  return remaining
+}
+
+export interface WorkoutHeatmapCell {
+  date: string
+  split: WorkoutSplit | null
+  isToday: boolean
+  isFuture: boolean
+}
+
+export interface WorkoutStats {
+  totalCount: number
+  thisWeekCount: number
+  thisMonthCount: number
+  last30DaysCount: number
+  allSplitCounts: Record<WorkoutSplit, number>
+  last30SplitCounts: Record<WorkoutSplit, number>
+  daysSinceSplit: Record<WorkoutSplit, { date: string; daysAgo: number } | null>
+  heatmapCells: WorkoutHeatmapCell[]
+}
+
+export function computeWorkoutStats(
+  workouts: WorkoutSession[] | undefined,
+  todayKey: string
+): WorkoutStats {
+  const list = workouts ?? []
+  const byDate = new Map<string, WorkoutSession>()
+  for (const session of list) {
+    byDate.set(session.date, session)
+  }
+
+  const todayDate = parseDateKey(todayKey)
+  // Monday-based offset: Mon = 0 ... Sun = 6
+  const mondayOffset = (todayDate.getDay() + 6) % 7
+  const weekStartKey = shiftDateKey(todayKey, -mondayOffset)
+  const weekEndKey = shiftDateKey(weekStartKey, 6)
+  const monthPrefix = todayKey.slice(0, 7)
+  const last30StartKey = shiftDateKey(todayKey, -29)
+
+  const allSplitCounts: Record<WorkoutSplit, number> = {
+    chest: 0,
+    back: 0,
+    legs: 0,
+  }
+  const last30SplitCounts: Record<WorkoutSplit, number> = {
+    chest: 0,
+    back: 0,
+    legs: 0,
+  }
+  const latestSplitDate: Record<WorkoutSplit, string | null> = {
+    chest: null,
+    back: null,
+    legs: null,
+  }
+
+  let thisWeekCount = 0
+  let thisMonthCount = 0
+  let last30DaysCount = 0
+
+  for (const session of list) {
+    allSplitCounts[session.split] += 1
+    if (session.date >= weekStartKey && session.date <= weekEndKey) {
+      thisWeekCount += 1
+    }
+    if (session.date.startsWith(monthPrefix)) {
+      thisMonthCount += 1
+    }
+    if (session.date >= last30StartKey && session.date <= todayKey) {
+      last30DaysCount += 1
+      last30SplitCounts[session.split] += 1
+    }
+    if (session.date <= todayKey) {
+      const prev = latestSplitDate[session.split]
+      if (!prev || session.date > prev) {
+        latestSplitDate[session.split] = session.date
+      }
+    }
+  }
+
+  const daysSinceSplit: WorkoutStats["daysSinceSplit"] = {
+    chest: latestSplitDate.chest
+      ? {
+          date: latestSplitDate.chest,
+          daysAgo: diffDateKeys(todayKey, latestSplitDate.chest),
+        }
+      : null,
+    back: latestSplitDate.back
+      ? {
+          date: latestSplitDate.back,
+          daysAgo: diffDateKeys(todayKey, latestSplitDate.back),
+        }
+      : null,
+    legs: latestSplitDate.legs
+      ? {
+          date: latestSplitDate.legs,
+          daysAgo: diffDateKeys(todayKey, latestSplitDate.legs),
+        }
+      : null,
+  }
+
+  const gridStartKey = shiftDateKey(weekStartKey, -11 * 7)
+  const heatmapCells: WorkoutHeatmapCell[] = []
+  for (let i = 0; i < 84; i++) {
+    const date = shiftDateKey(gridStartKey, i)
+    heatmapCells.push({
+      date,
+      split: byDate.get(date)?.split ?? null,
+      isToday: date === todayKey,
+      isFuture: date > todayKey,
+    })
+  }
+
+  return {
+    totalCount: list.length,
+    thisWeekCount,
+    thisMonthCount,
+    last30DaysCount,
+    allSplitCounts,
+    last30SplitCounts,
+    daysSinceSplit,
+    heatmapCells,
+  }
 }
 
 export function isDailyTodo(todo: Pick<TodoItem, "recurrence">): boolean {
@@ -174,7 +335,8 @@ export function formatPeriodRangeHint(
 export function formatDayMarkdown(
   dateKey: string,
   entries: LogEntry[],
-  reflection = ""
+  reflection = "",
+  workout: WorkoutSession | null = null
 ): string {
   const dayEntries = entries.filter((item) => item.date === dateKey)
   const weekday = WEEKDAYS[parseDateKey(dateKey).getDay()] ?? ""
@@ -197,6 +359,14 @@ export function formatDayMarkdown(
     lines.push("")
   }
 
+  if (workout) {
+    const note = workout.note?.trim()
+    const detail = note
+      ? `${WORKOUT_SPLIT_LABELS[workout.split]}（${note}）`
+      : WORKOUT_SPLIT_LABELS[workout.split]
+    lines.push(`> 今日训练：${detail}`, "")
+  }
+
   const trimmed = reflection.trim()
   if (trimmed) {
     lines.push(`> 今日一句：${trimmed}`, "")
@@ -210,17 +380,20 @@ export function formatRangeMarkdown(
   store: DaylogStore,
   heading?: string
 ): string {
+  const workouts = store.workouts ?? []
   const blocks = dateKeys
     .filter((dateKey) => {
       const hasEntries = store.entries.some((item) => item.date === dateKey)
       const hasReflection = Boolean(store.days[dateKey]?.reflection?.trim())
-      return hasEntries || hasReflection
+      const hasWorkout = workouts.some((item) => item.date === dateKey)
+      return hasEntries || hasReflection || hasWorkout
     })
     .map((dateKey) =>
       formatDayMarkdown(
         dateKey,
         store.entries,
-        store.days[dateKey]?.reflection ?? ""
+        store.days[dateKey]?.reflection ?? "",
+        getWorkoutByDate(workouts, dateKey)
       )
     )
 
@@ -240,10 +413,13 @@ export function getRecentWeekKeys(anchorDateKey: string): string[] {
 }
 
 export function getDateRailBuckets(
-  store: Pick<DaylogStore, "entries" | "days">,
+  store: Pick<DaylogStore, "entries" | "days"> & {
+    workouts?: WorkoutSession[]
+  },
   todayKey: string,
   selectedDate: string
 ): { recentDates: string[]; olderDates: string[] } {
+  const workouts = store.workouts ?? []
   const futureSet = new Set<string>()
   for (const entry of store.entries) {
     if (entry.date > todayKey) futureSet.add(entry.date)
@@ -252,6 +428,9 @@ export function getDateRailBuckets(
     if (meta.reflection.trim() && dateKey > todayKey) {
       futureSet.add(dateKey)
     }
+  }
+  for (const workout of workouts) {
+    if (workout.date > todayKey) futureSet.add(workout.date)
   }
   if (selectedDate > todayKey) {
     futureSet.add(selectedDate)
@@ -269,6 +448,9 @@ export function getDateRailBuckets(
     if (meta.reflection.trim() && !recentSet.has(dateKey)) {
       olderSet.add(dateKey)
     }
+  }
+  for (const workout of workouts) {
+    if (!recentSet.has(workout.date)) olderSet.add(workout.date)
   }
   if (!recentSet.has(selectedDate)) {
     olderSet.add(selectedDate)
@@ -375,6 +557,23 @@ export function isValidDaylogItem(item: unknown, kind: "entries" | "todos") {
   )
 }
 
+export function isValidWorkoutItem(item: unknown): boolean {
+  if (
+    !isRecord(item) ||
+    typeof item.id !== "string" ||
+    !item.id.trim() ||
+    !isCalendarDate(item.date) ||
+    !isValidWorkoutSplit(item.split) ||
+    (item.note != null &&
+      (typeof item.note !== "string" || item.note.trim().length > 300)) ||
+    (item.createdAt !== undefined && !validTimestamp(item.createdAt)) ||
+    (item.updatedAt !== undefined && !validTimestamp(item.updatedAt))
+  ) {
+    return false
+  }
+  return true
+}
+
 // 只有显式导入要求完整的 v1 结构，磁盘读取仍保留容错逻辑。
 export function validateAndParseBackupStore(raw: unknown): DaylogStore {
   if (
@@ -402,9 +601,21 @@ export function validateAndParseBackupStore(raw: unknown): DaylogStore {
       throw new DaylogValidationError("备份中的日期或今日一句无效")
     }
   }
+  if (raw.workouts !== undefined) {
+    if (!Array.isArray(raw.workouts)) {
+      throw new DaylogValidationError("请选择结构完整的 Daylog v1 JSON 备份")
+    }
+    const invalidWorkout = raw.workouts.findIndex((item) => !isValidWorkoutItem(item))
+    if (invalidWorkout >= 0) {
+      throw new DaylogValidationError(`备份中第 ${invalidWorkout + 1} 条训练记录无效`)
+    }
+  }
   const store = sanitizeImportedStore(raw)
   if (store.entries.length !== raw.entries.length || store.todos.length !== raw.todos.length) {
     throw new DaylogValidationError("备份中存在重复的记录或待办 ID")
+  }
+  if (Array.isArray(raw.workouts) && store.workouts.length !== raw.workouts.length) {
+    throw new DaylogValidationError("备份中存在重复的训练记录 ID 或日期")
   }
   return store
 }
@@ -522,6 +733,45 @@ export function sanitizeImportedStore(raw: unknown): DaylogStore {
     }
   }
 
+  const rawWorkouts = Array.isArray(obj.workouts) ? obj.workouts : []
+  const workouts: WorkoutSession[] = []
+  const seenWorkoutIds = new Set<string>()
+  const seenWorkoutDates = new Set<string>()
+  for (const item of rawWorkouts) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const id = typeof rec.id === "string" ? rec.id.trim() : ""
+    if (
+      !id ||
+      !isCalendarDate(rec.date) ||
+      !isValidWorkoutSplit(rec.split) ||
+      seenWorkoutIds.has(id) ||
+      seenWorkoutDates.has(rec.date)
+    ) {
+      continue
+    }
+    seenWorkoutIds.add(id)
+    seenWorkoutDates.add(rec.date)
+    const note =
+      typeof rec.note === "string" ? rec.note.trim().slice(0, 300) : ""
+    const session: WorkoutSession = {
+      id,
+      date: rec.date,
+      split: rec.split,
+      createdAt:
+        typeof rec.createdAt === "string" && rec.createdAt
+          ? rec.createdAt
+          : nowIso,
+      updatedAt:
+        typeof rec.updatedAt === "string" && rec.updatedAt
+          ? rec.updatedAt
+          : nowIso,
+    }
+    if (note) session.note = note
+    workouts.push(session)
+  }
+  workouts.sort((a, b) => b.date.localeCompare(a.date))
+
   return {
     schemaVersion: 1,
     updatedAt: nowIso,
@@ -529,6 +779,7 @@ export function sanitizeImportedStore(raw: unknown): DaylogStore {
     todos,
     entries,
     days,
+    workouts,
   }
 }
 

@@ -2,10 +2,14 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::model::{DayMeta, DaylogError, DaylogStore, LogEntry, PeriodKey, TodoItem, TodoRecurrence};
+use crate::model::{
+    DayMeta, DaylogError, DaylogStore, LogEntry, PeriodKey, TodoItem, TodoRecurrence,
+    WorkoutSession, WorkoutSplit,
+};
 use crate::utils::{
-    create_empty_store, extract_tags, is_calendar_date, is_valid_daylog_item, make_id, now_iso,
-    today_date_key, trim_limit, validate_and_parse_backup_store, validate_settings, ItemKind,
+    create_empty_store, extract_tags, is_calendar_date, is_valid_daylog_item, is_valid_workout_item,
+    make_id, now_iso, today_date_key, trim_limit, validate_and_parse_backup_store,
+    validate_settings, ItemKind,
 };
 
 pub struct ActionOutcome {
@@ -569,6 +573,215 @@ pub fn apply_daylog_action(
             let mut next = current.clone();
             next.updated_at = now;
             next.todos.retain(|item| item.is_daily() || !item.done);
+            Ok(ActionOutcome {
+                next,
+                touched_months,
+                sync_all_months,
+                is_import: false,
+            })
+        }
+
+        "reorderTodos" => {
+            let group = match obj.get("group").and_then(Value::as_str) {
+                Some("daily") => "daily",
+                Some("normal") => "normal",
+                _ => return Err(DaylogError::Validation("无效的待办排序分组".to_string())),
+            };
+            let Some(raw_ids) = obj.get("orderedIds").and_then(Value::as_array) else {
+                return Err(DaylogError::Validation("缺少有效的待办排序列表".to_string()));
+            };
+            if raw_ids.is_empty() {
+                return Ok(ActionOutcome {
+                    next: current.clone(),
+                    touched_months,
+                    sync_all_months,
+                    is_import: false,
+                });
+            }
+            let mut ordered_ids: Vec<String> = Vec::with_capacity(raw_ids.len());
+            let mut seen = HashSet::new();
+            for item in raw_ids {
+                let id = require_text(Some(item))?.trim().to_string();
+                if !seen.insert(id.clone()) {
+                    return Err(DaylogError::Validation("待办排序列表存在重复 ID".to_string()));
+                }
+                ordered_ids.push(id);
+            }
+
+            let mut positions: Vec<usize> = Vec::with_capacity(ordered_ids.len());
+            let mut item_by_id: std::collections::HashMap<String, TodoItem> =
+                std::collections::HashMap::with_capacity(ordered_ids.len());
+            for (idx, todo) in current.todos.iter().enumerate() {
+                if !seen.contains(&todo.id) {
+                    continue;
+                }
+                let in_group = if group == "daily" {
+                    todo.is_daily()
+                } else {
+                    !todo.is_daily() && !todo.done
+                };
+                if !in_group {
+                    return Err(DaylogError::Validation("不支持跨分组拖拽排序".to_string()));
+                }
+                positions.push(idx);
+                item_by_id.insert(todo.id.clone(), todo.clone());
+            }
+            if positions.len() != ordered_ids.len() {
+                return Err(DaylogError::Validation("待办排序列表包含无效条目".to_string()));
+            }
+
+            let mut next = current.clone();
+            let mut changed = false;
+            for (slot, id) in positions.into_iter().zip(ordered_ids.into_iter()) {
+                if next.todos[slot].id != id {
+                    changed = true;
+                }
+                next.todos[slot] = item_by_id.remove(&id).expect("validated id");
+            }
+            if changed {
+                next.updated_at = now;
+            }
+            Ok(ActionOutcome {
+                next,
+                touched_months,
+                sync_all_months,
+                is_import: false,
+            })
+        }
+
+        "setWorkout" => {
+            let date = obj
+                .get("date")
+                .and_then(Value::as_str)
+                .filter(|s| is_calendar_date(s))
+                .ok_or_else(|| DaylogError::Validation("无效的训练日期".to_string()))?
+                .to_string();
+            let split = obj
+                .get("split")
+                .and_then(Value::as_str)
+                .and_then(WorkoutSplit::parse)
+                .ok_or_else(|| DaylogError::Validation("无效的训练主项".to_string()))?;
+            let note_override: Option<Option<String>> = match obj.get("note") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::String(raw)) => {
+                    let trimmed = trim_limit(raw, 300);
+                    Some((!trimmed.is_empty()).then_some(trimmed))
+                }
+                Some(_) => return Err(DaylogError::Validation("训练备注格式无效".to_string())),
+            };
+
+            let mut next = current.clone();
+            if let Some(existing) = next.workouts.iter_mut().find(|item| item.date == date) {
+                existing.split = split;
+                if let Some(next_note) = note_override {
+                    existing.note = next_note;
+                }
+                existing.updated_at = now.clone();
+            } else {
+                next.workouts.push(WorkoutSession {
+                    id: make_id("workout"),
+                    date: date.clone(),
+                    split,
+                    note: note_override.flatten(),
+                    created_at: now.clone(),
+                    updated_at: now.clone(),
+                });
+            }
+            next.workouts.sort_by(|a, b| b.date.cmp(&a.date));
+            touched_months.insert(month_key(&date));
+            next.updated_at = now;
+            Ok(ActionOutcome {
+                next,
+                touched_months,
+                sync_all_months,
+                is_import: false,
+            })
+        }
+
+        "deleteWorkout" => {
+            let date = obj
+                .get("date")
+                .and_then(Value::as_str)
+                .filter(|s| is_calendar_date(s))
+                .ok_or_else(|| DaylogError::Validation("无效的训练日期".to_string()))?;
+            let before = current.workouts.len();
+            let mut next = current.clone();
+            next.workouts.retain(|item| item.date != date);
+            if next.workouts.len() == before {
+                return Ok(ActionOutcome {
+                    next: current.clone(),
+                    touched_months,
+                    sync_all_months,
+                    is_import: false,
+                });
+            }
+            touched_months.insert(month_key(date));
+            next.updated_at = now;
+            Ok(ActionOutcome {
+                next,
+                touched_months,
+                sync_all_months,
+                is_import: false,
+            })
+        }
+
+        "restoreWorkout" => {
+            let Some(workout_val) = obj.get("workout") else {
+                return Err(DaylogError::Validation("无法恢复无效训练记录".to_string()));
+            };
+            if !is_valid_workout_item(workout_val) {
+                return Err(DaylogError::Validation("无法恢复无效训练记录".to_string()));
+            }
+            let rec = workout_val.as_object().expect("validated object");
+            let id = rec
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap()
+                .trim()
+                .to_string();
+            let date = rec.get("date").and_then(Value::as_str).unwrap().to_string();
+            if current.workouts.iter().any(|item| item.id == id) {
+                return Ok(ActionOutcome {
+                    next: current.clone(),
+                    touched_months,
+                    sync_all_months,
+                    is_import: false,
+                });
+            }
+            if current.workouts.iter().any(|item| item.date == date) {
+                return Err(DaylogError::Validation("该日期已有其他训练记录".to_string()));
+            }
+            let split = WorkoutSplit::parse(rec.get("split").and_then(Value::as_str).unwrap())
+                .expect("validated split");
+            let note = rec
+                .get("note")
+                .and_then(Value::as_str)
+                .map(|s| trim_limit(s, 300))
+                .filter(|s| !s.is_empty());
+            let created_at = rec
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| now.clone());
+            let updated_at = rec
+                .get("updatedAt")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| now.clone());
+
+            touched_months.insert(month_key(&date));
+            let mut next = current.clone();
+            next.workouts.push(WorkoutSession {
+                id,
+                date,
+                split,
+                note,
+                created_at,
+                updated_at,
+            });
+            next.workouts.sort_by(|a, b| b.date.cmp(&a.date));
+            next.updated_at = now;
             Ok(ActionOutcome {
                 next,
                 touched_months,

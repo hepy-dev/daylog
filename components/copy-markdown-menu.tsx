@@ -15,6 +15,7 @@ import {
   formatDayMarkdown,
   formatRangeMarkdown,
   getRecentWeekKeys,
+  getWorkoutByDate,
 } from "@/lib/daylog/utils"
 
 interface CopyMarkdownMenuProps {
@@ -53,7 +54,8 @@ export function CopyMarkdownMenu({
     const md = formatDayMarkdown(
       dateKey,
       store.entries,
-      store.days[dateKey]?.reflection ?? ""
+      store.days[dateKey]?.reflection ?? "",
+      getWorkoutByDate(store.workouts, dateKey)
     )
     void copyText(md, "已复制当日 Markdown")
   }

@@ -1,9 +1,14 @@
 use std::collections::BTreeSet;
 
-use crate::model::{DaylogStore, LogEntry, PeriodKey};
+use crate::model::{DaylogStore, LogEntry, PeriodKey, WorkoutSession};
 use crate::utils::{get_recent_week_keys, is_calendar_date, today_date_key, weekday_label};
 
-pub fn format_day_markdown(date_key: &str, entries: &[LogEntry], reflection: &str) -> String {
+pub fn format_day_markdown(
+    date_key: &str,
+    entries: &[LogEntry],
+    reflection: &str,
+    workout: Option<&WorkoutSession>,
+) -> String {
     let day_entries: Vec<&LogEntry> = entries.iter().filter(|item| item.date == date_key).collect();
     let weekday = weekday_label(date_key);
     let mut lines = vec![format!("## {date_key}（{weekday}）"), String::new()];
@@ -29,6 +34,20 @@ pub fn format_day_markdown(date_key: &str, entries: &[LogEntry], reflection: &st
         lines.push(String::new());
     }
 
+    if let Some(session) = workout {
+        let note = session
+            .note
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let label = match note {
+            Some(text) => format!("{}（{text}）", session.split.label()),
+            None => session.split.label().to_string(),
+        };
+        lines.push(format!("> 今日训练：{label}"));
+        lines.push(String::new());
+    }
+
     let trimmed = reflection.trim();
     if !trimmed.is_empty() {
         lines.push(format!("> 今日一句：{trimmed}"));
@@ -51,7 +70,8 @@ pub fn format_range_markdown(
                 .days
                 .get(date_key.as_str())
                 .is_some_and(|meta| !meta.reflection.trim().is_empty());
-            has_entries || has_reflection
+            let has_workout = store.workouts.iter().any(|item| item.date == **date_key);
+            has_entries || has_reflection || has_workout
         })
         .map(|date_key| {
             let reflection = store
@@ -59,7 +79,11 @@ pub fn format_range_markdown(
                 .get(date_key.as_str())
                 .map(|m| m.reflection.as_str())
                 .unwrap_or("");
-            format_day_markdown(date_key, &store.entries, reflection)
+            let workout = store
+                .workouts
+                .iter()
+                .find(|item| item.date == **date_key);
+            format_day_markdown(date_key, &store.entries, reflection, workout)
         })
         .collect();
 
@@ -94,7 +118,8 @@ pub fn build_export_content(
                 .get(&date_key)
                 .map(|m| m.reflection.as_str())
                 .unwrap_or("");
-            let md = format_day_markdown(&date_key, &store.entries, reflection);
+            let workout = store.workouts.iter().find(|item| item.date == date_key);
+            let md = format_day_markdown(&date_key, &store.entries, reflection, workout);
             (format!("daylog-{date_key}.md"), format!("{md}\n"))
         }
         "markdown-week" => {
@@ -112,6 +137,9 @@ pub fn build_export_content(
                 if !meta.reflection.trim().is_empty() {
                     date_set.insert(key.clone());
                 }
+            }
+            for workout in &store.workouts {
+                date_set.insert(workout.date.clone());
             }
             let sorted: Vec<String> = date_set.into_iter().rev().collect();
             let md = format_range_markdown(&sorted, store, Some("Daylog 全部工作手账"));

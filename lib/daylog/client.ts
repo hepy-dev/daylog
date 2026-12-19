@@ -12,6 +12,7 @@ import {
   formatDayMarkdown,
   formatRangeMarkdown,
   getRecentWeekKeys,
+  getWorkoutByDate,
 } from "./utils.ts"
 
 type InvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
@@ -63,7 +64,8 @@ function buildClientExportContent(
     const md = formatDayMarkdown(
       dateKey,
       store.entries,
-      store.days[dateKey]?.reflection ?? ""
+      store.days[dateKey]?.reflection ?? "",
+      getWorkoutByDate(store.workouts, dateKey)
     )
     return {
       filename: `daylog-${dateKey}.md`,
@@ -86,6 +88,7 @@ function buildClientExportContent(
     Object.entries(store.days).forEach(([key, meta]) => {
       if (meta.reflection.trim()) dateSet.add(key)
     })
+    ;(store.workouts ?? []).forEach((item) => dateSet.add(item.date))
     const sorted = [...dateSet].sort((a, b) => b.localeCompare(a))
     const md = formatRangeMarkdown(sorted, store, "Daylog 全部工作手账")
     return {

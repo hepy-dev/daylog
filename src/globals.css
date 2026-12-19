@@ -250,3 +250,118 @@
 .daylog-enter {
   animation: daylog-fade-in var(--ui-dur-fast) var(--ui-ease-out);
 }
+
+/* Lightweight pointer drag-and-drop indicators for todos (zero inline styles) */
+.daylog-todo-row[data-dragging="true"] {
+  opacity: 0.45;
+  background-color: var(--sidebar-accent);
+}
+
+.daylog-todo-row[data-drop-position="before"]::before,
+.daylog-todo-row[data-drop-position="after"]::after {
+  content: "";
+  position: absolute;
+  left: 0.375rem;
+  right: 0.375rem;
+  height: 2px;
+  border-radius: 999px;
+  background-color: var(--brand);
+  pointer-events: none;
+}
+
+.daylog-todo-row[data-drop-position="before"]::before {
+  top: -0.1875rem;
+}
+
+.daylog-todo-row[data-drop-position="after"]::after {
+  bottom: -0.1875rem;
+}
+
+/* Restrained workout split semantics aligned across light and dark themes */
+.daylog-split-dot[data-split="chest"] {
+  background-color: var(--brand);
+}
+
+.daylog-split-dot[data-split="back"] {
+  background-color: var(--info);
+}
+
+.daylog-split-dot[data-split="legs"] {
+  background-color: var(--success);
+}
+
+.daylog-split-pill {
+  border-color: var(--border-control);
+  background-color: var(--card);
+  color: var(--foreground-secondary);
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-out),
+    background-color var(--ui-dur-fast) var(--ui-ease-out),
+    color var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.daylog-split-pill:hover {
+  border-color: color-mix(in oklch, var(--foreground) 26%, var(--border-control));
+  color: var(--foreground);
+}
+
+.daylog-split-pill[data-active="true"][data-split="chest"],
+.daylog-split-badge[data-split="chest"] {
+  border-color: color-mix(in oklch, var(--brand) 42%, var(--border));
+  background-color: color-mix(in oklch, var(--brand) 12%, transparent);
+  color: var(--brand);
+}
+
+.daylog-split-pill[data-active="true"][data-split="back"],
+.daylog-split-badge[data-split="back"] {
+  border-color: color-mix(in oklch, var(--info) 42%, var(--border));
+  background-color: color-mix(in oklch, var(--info) 12%, transparent);
+  color: var(--info);
+}
+
+.daylog-split-pill[data-active="true"][data-split="legs"],
+.daylog-split-badge[data-split="legs"] {
+  border-color: color-mix(in oklch, var(--success) 42%, var(--border));
+  background-color: color-mix(in oklch, var(--success) 12%, transparent);
+  color: var(--success);
+}
+
+.daylog-heatmap-cell {
+  border: 1px solid color-mix(in oklch, var(--foreground) 8%, transparent);
+  background-color: color-mix(in oklch, var(--surface-sunken) 70%, var(--card));
+  transition:
+    transform var(--ui-dur-fast) var(--ui-ease-out),
+    opacity var(--ui-dur-fast) var(--ui-ease-out),
+    border-color var(--ui-dur-fast) var(--ui-ease-out);
+}
+
+.daylog-heatmap-cell:hover {
+  background-color: var(--surface-sunken);
+  opacity: 0.85;
+}
+
+.daylog-heatmap-cell[data-split="chest"],
+.daylog-heatmap-cell[data-split="chest"]:hover {
+  border-color: color-mix(in oklch, var(--brand) 30%, transparent);
+  background-color: color-mix(in oklch, var(--brand) 78%, var(--card));
+}
+
+.daylog-heatmap-cell[data-split="back"],
+.daylog-heatmap-cell[data-split="back"]:hover {
+  border-color: color-mix(in oklch, var(--info) 30%, transparent);
+  background-color: color-mix(in oklch, var(--info) 78%, var(--card));
+}
+
+.daylog-heatmap-cell[data-split="legs"],
+.daylog-heatmap-cell[data-split="legs"]:hover {
+  border-color: color-mix(in oklch, var(--success) 30%, transparent);
+  background-color: color-mix(in oklch, var(--success) 78%, var(--card));
+}
+
+.daylog-heatmap-cell[data-today="true"] {
+  box-shadow: 0 0 0 1.5px var(--foreground);
+}
+
+.daylog-heatmap-cell[data-future="true"] {
+  opacity: 0.35;
+}

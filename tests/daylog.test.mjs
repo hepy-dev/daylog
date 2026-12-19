@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  computeWorkoutStats,
   DaylogValidationError,
   extractTags,
   formatDayMarkdown,
@@ -10,6 +11,7 @@ import {
   getDateRailBuckets,
   isDailyTodo,
   isTodoDoneOnDate,
+  moveItemInOrder,
   parsePastedLines,
   sanitizeImportedStore,
   validateAndParseBackupStore,
@@ -252,4 +254,129 @@ test("getDateRailBuckets surfaces future dates with continued entries above toda
   assert.equal(clearedFuture.recentDates[0], "2026-12-09")
   assert.equal(clearedFuture.recentDates.length, 7)
   assert.deepEqual(clearedFuture.olderDates, [])
+})
+
+test("moveItemInOrder reorders items accurately across positions", () => {
+  assert.deepEqual(moveItemInOrder(["a", "b", "c", "d"], "a", "c", "after"), [
+    "b",
+    "c",
+    "a",
+    "d",
+  ])
+  assert.deepEqual(moveItemInOrder(["a", "b", "c", "d"], "d", "b", "before"), [
+    "a",
+    "d",
+    "b",
+    "c",
+  ])
+  assert.deepEqual(moveItemInOrder(["a", "b", "c"], "b", "b", "after"), [
+    "a",
+    "b",
+    "c",
+  ])
+})
+
+test("computeWorkoutStats summarizes counts, days since split, and 12-week heatmap", () => {
+  // 2026-12-19 is Saturday
+  const workouts = [
+    {
+      id: "w1",
+      date: "2026-12-19",
+      split: "chest",
+      note: "状态稳",
+      createdAt: "2026-12-19T10:00:00.000Z",
+      updatedAt: "2026-12-19T10:00:00.000Z",
+    },
+    {
+      id: "w2",
+      date: "2026-12-16",
+      split: "back",
+      createdAt: "2026-12-16T10:00:00.000Z",
+      updatedAt: "2026-12-16T10:00:00.000Z",
+    },
+    {
+      id: "w3",
+      date: "2026-11-25",
+      split: "legs",
+      createdAt: "2026-11-25T10:00:00.000Z",
+      updatedAt: "2026-11-25T10:00:00.000Z",
+    },
+    {
+      id: "w4",
+      date: "2026-10-01",
+      split: "chest",
+      createdAt: "2026-10-01T10:00:00.000Z",
+      updatedAt: "2026-10-01T10:00:00.000Z",
+    },
+  ]
+  const stats = computeWorkoutStats(workouts, "2026-12-19")
+  assert.equal(stats.totalCount, 4)
+  assert.equal(stats.thisWeekCount, 2)
+  assert.equal(stats.thisMonthCount, 2)
+  assert.equal(stats.last30DaysCount, 3)
+  assert.deepEqual(stats.allSplitCounts, { chest: 2, back: 1, legs: 1 })
+  assert.deepEqual(stats.last30SplitCounts, { chest: 1, back: 1, legs: 1 })
+  assert.deepEqual(stats.daysSinceSplit.chest, { date: "2026-12-19", daysAgo: 0 })
+  assert.deepEqual(stats.daysSinceSplit.back, { date: "2026-12-16", daysAgo: 3 })
+  assert.deepEqual(stats.daysSinceSplit.legs, { date: "2026-11-25", daysAgo: 24 })
+  assert.equal(stats.heatmapCells.length, 84)
+  assert.equal(stats.heatmapCells[82].isToday, true)
+  assert.equal(stats.heatmapCells[82].split, "chest")
+  assert.equal(stats.heatmapCells[83].isFuture, true)
+})
+
+test("workout markdown formatting, date rail buckets, and backup validation", () => {
+  const workout = {
+    id: "w1",
+    date: "2026-12-01",
+    split: "legs",
+    note: "深蹲发力顺",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  }
+  const dayMd = formatDayMarkdown("2026-12-01", [], "早睡", workout)
+  assert.ok(dayMd.includes("> 今日训练：腿（深蹲发力顺）\n\n> 今日一句：早睡"))
+
+  const rangeMd = formatRangeMarkdown(
+    ["2026-12-01"],
+    { ...emptyBackup, settings: undefined, workouts: [workout] },
+    "测试"
+  )
+  assert.ok(rangeMd.includes("## 2026-12-01（周二）"))
+  assert.ok(rangeMd.includes("> 今日训练：腿（深蹲发力顺）"))
+
+  const buckets = getDateRailBuckets(
+    { entries: [], days: {}, workouts: [workout] },
+    "2026-12-19",
+    "2026-12-19"
+  )
+  assert.deepEqual(buckets.olderDates, ["2026-12-01"])
+
+  const parsed = validateAndParseBackupStore({ ...emptyBackup, workouts: [workout] })
+  assert.equal(parsed.workouts.length, 1)
+  assert.equal(parsed.workouts[0].note, "深蹲发力顺")
+
+  assert.throws(
+    () =>
+      validateAndParseBackupStore({
+        ...emptyBackup,
+        workouts: [workout, { ...workout, id: "w2" }],
+      }),
+    DaylogValidationError
+  )
+  assert.throws(
+    () =>
+      validateAndParseBackupStore({
+        ...emptyBackup,
+        workouts: [{ ...workout, split: "arms" }],
+      }),
+    DaylogValidationError
+  )
+  assert.equal(
+    sanitizeImportedStore({
+      ...emptyBackup,
+      workouts: [{ ...workout, note: "x".repeat(320) }],
+    }).workouts[0].note.length,
+    300
+  )
 })

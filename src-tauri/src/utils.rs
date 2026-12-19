@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::model::{
     DayMeta, DaylogError, DaylogSettings, DaylogStore, LogEntry, PeriodKey, TodoItem,
-    TodoRecurrence,
+    TodoRecurrence, WorkoutSession, WorkoutSplit,
 };
 
 const WEEKDAYS: [&str; 7] = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -59,6 +59,7 @@ pub fn create_empty_store(timestamp: Option<String>) -> DaylogStore {
         todos: Vec::new(),
         entries: Vec::new(),
         days: BTreeMap::new(),
+        workouts: Vec::new(),
     }
 }
 
@@ -375,6 +376,46 @@ pub fn is_valid_daylog_item(item: &Value, kind: ItemKind) -> bool {
     }
 }
 
+pub fn is_valid_workout_item(item: &Value) -> bool {
+    let Some(obj) = item.as_object() else {
+        return false;
+    };
+    let valid_id = obj
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let valid_date = obj
+        .get("date")
+        .and_then(Value::as_str)
+        .is_some_and(is_calendar_date);
+    let valid_split = obj
+        .get("split")
+        .and_then(Value::as_str)
+        .and_then(WorkoutSplit::parse)
+        .is_some();
+    if !valid_id || !valid_date || !valid_split {
+        return false;
+    }
+    if let Some(note) = obj.get("note") {
+        if !note.is_null() {
+            let ok = note
+                .as_str()
+                .is_some_and(|s| s.trim().chars().count() <= 300);
+            if !ok {
+                return false;
+            }
+        }
+    }
+    for key in ["createdAt", "updatedAt"] {
+        if let Some(val) = obj.get(key) {
+            if !val.as_str().is_some_and(is_valid_timestamp) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub fn validate_and_parse_backup_store(raw: &Value) -> Result<DaylogStore, DaylogError> {
     let Some(obj) = raw.as_object() else {
         return Err(DaylogError::Validation(
@@ -453,11 +494,38 @@ pub fn validate_and_parse_backup_store(raw: &Value) -> Result<DaylogStore, Daylo
         }
     }
 
+    let raw_workouts = match obj.get("workouts") {
+        None => None,
+        Some(v) => {
+            let Some(arr) = v.as_array() else {
+                return Err(DaylogError::Validation(
+                    "请选择结构完整的 Daylog v1 JSON 备份".to_string(),
+                ));
+            };
+            for (idx, item) in arr.iter().enumerate() {
+                if !is_valid_workout_item(item) {
+                    return Err(DaylogError::Validation(format!(
+                        "备份中第 {} 条训练记录无效",
+                        idx + 1
+                    )));
+                }
+            }
+            Some(arr)
+        }
+    };
+
     let store = sanitize_imported_store(raw)?;
     if store.entries.len() != raw_entries.len() || store.todos.len() != raw_todos.len() {
         return Err(DaylogError::Validation(
             "备份中存在重复的记录或待办 ID".to_string(),
         ));
+    }
+    if let Some(arr) = raw_workouts {
+        if store.workouts.len() != arr.len() {
+            return Err(DaylogError::Validation(
+                "备份中存在重复的训练记录 ID 或日期".to_string(),
+            ));
+        }
     }
 
     Ok(store)
@@ -661,6 +729,68 @@ pub fn sanitize_imported_store(raw: &Value) -> Result<DaylogStore, DaylogError> 
         }
     }
 
+    let mut workouts = Vec::new();
+    let mut seen_workout_ids = HashSet::new();
+    let mut seen_workout_dates = HashSet::new();
+    if let Some(raw_workouts) = obj.get("workouts").and_then(Value::as_array) {
+        for item in raw_workouts {
+            let Some(rec) = item.as_object() else {
+                continue;
+            };
+            let id = rec
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let Some(date) = rec
+                .get("date")
+                .and_then(Value::as_str)
+                .filter(|s| is_calendar_date(s))
+            else {
+                continue;
+            };
+            let Some(split) = rec
+                .get("split")
+                .and_then(Value::as_str)
+                .and_then(WorkoutSplit::parse)
+            else {
+                continue;
+            };
+            if id.is_empty()
+                || !seen_workout_ids.insert(id.to_string())
+                || !seen_workout_dates.insert(date.to_string())
+            {
+                continue;
+            }
+            let note = rec
+                .get("note")
+                .and_then(Value::as_str)
+                .map(|s| trim_limit(s, 300))
+                .filter(|s| !s.is_empty());
+            let created_at = rec
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| now.clone());
+            let updated_at = rec
+                .get("updatedAt")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| now.clone());
+            workouts.push(WorkoutSession {
+                id: id.to_string(),
+                date: date.to_string(),
+                split,
+                note,
+                created_at,
+                updated_at,
+            });
+        }
+    }
+    workouts.sort_by(|a, b| b.date.cmp(&a.date));
+
     Ok(DaylogStore {
         schema_version: 1,
         updated_at: now,
@@ -668,5 +798,6 @@ pub fn sanitize_imported_store(raw: &Value) -> Result<DaylogStore, DaylogError> 
         todos,
         entries,
         days,
+        workouts,
     })
 }

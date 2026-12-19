@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  GripVertical,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -21,14 +22,27 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { useImeGuard } from "@/lib/daylog/ime"
-import type { PeriodKey, TodoItem, TodoRecurrence } from "@/lib/daylog/types"
+import type {
+  PeriodKey,
+  TodoItem,
+  TodoRecurrence,
+  TodoSortGroup,
+} from "@/lib/daylog/types"
 import {
   isDailyTodo,
   isTodoDoneOnDate,
+  moveItemInOrder,
   parsePastedLines,
   PERIOD_LABELS,
   PERIOD_ORDER,
 } from "@/lib/daylog/utils"
+
+interface TodoDragState {
+  group: TodoSortGroup
+  activeId: string
+  overId: string
+  position: "before" | "after"
+}
 
 interface TodoPanelProps {
   todos: TodoItem[]
@@ -50,6 +64,7 @@ interface TodoPanelProps {
     markDone?: boolean
   ) => Promise<void>
   onClearCompleted: () => Promise<void>
+  onReorderTodos: (group: TodoSortGroup, orderedIds: string[]) => Promise<void>
   onSelectTag?: (tag: string) => void
 }
 
@@ -101,6 +116,7 @@ export function TodoPanel({
   onDeleteTodo,
   onLogTodoToPeriod,
   onClearCompleted,
+  onReorderTodos,
   onSelectTag,
 }: TodoPanelProps) {
   const [draft, setDraft] = React.useState("")
@@ -111,13 +127,25 @@ export function TodoPanel({
   const [completingIds, setCompletingIds] = React.useState<Set<string>>(
     () => new Set()
   )
+  const [dragState, setDragState] = React.useState<TodoDragState | null>(null)
+  const [optimisticOrder, setOptimisticOrder] = React.useState<{
+    group: TodoSortGroup
+    orderedIds: string[]
+  } | null>(null)
   const timersRef = React.useRef<number[]>([])
+  const dragRef = React.useRef<TodoDragState | null>(null)
+  const listRefs = React.useRef<Record<TodoSortGroup, HTMLUListElement | null>>({
+    daily: null,
+    normal: null,
+  })
+  const cleanupDragRef = React.useRef<(() => void) | null>(null)
   const ime = useImeGuard()
 
   React.useEffect(() => {
     const timers = timersRef.current
     return () => {
       for (const timer of timers) window.clearTimeout(timer)
+      cleanupDragRef.current?.()
     }
   }, [])
 
@@ -145,23 +173,159 @@ export function TodoPanel({
     () => todos.filter((item) => isDailyTodo(item)),
     [todos]
   )
-  const dailyPendingTodos = React.useMemo(
-    () => dailyTodos.filter((item) => !isTodoDoneOnDate(item, todayKey)),
-    [dailyTodos, todayKey]
-  )
+  const dailyPendingTodos = React.useMemo(() => {
+    const list = dailyTodos.filter((item) => !isTodoDoneOnDate(item, todayKey))
+    if (!optimisticOrder || optimisticOrder.group !== "daily") return list
+    const byId = new Map(list.map((item) => [item.id, item]))
+    const ordered: TodoItem[] = []
+    for (const id of optimisticOrder.orderedIds) {
+      const found = byId.get(id)
+      if (found) {
+        ordered.push(found)
+        byId.delete(id)
+      }
+    }
+    for (const rest of byId.values()) ordered.push(rest)
+    return ordered
+  }, [dailyTodos, todayKey, optimisticOrder])
   const dailyCompletedTodos = React.useMemo(
     () => dailyTodos.filter((item) => isTodoDoneOnDate(item, todayKey)),
     [dailyTodos, todayKey]
   )
-  const activeTodos = React.useMemo(
-    () => todos.filter((item) => !isDailyTodo(item) && !item.done),
-    [todos]
-  )
+  const activeTodos = React.useMemo(() => {
+    const list = todos.filter((item) => !isDailyTodo(item) && !item.done)
+    if (!optimisticOrder || optimisticOrder.group !== "normal") return list
+    const byId = new Map(list.map((item) => [item.id, item]))
+    const ordered: TodoItem[] = []
+    for (const id of optimisticOrder.orderedIds) {
+      const found = byId.get(id)
+      if (found) {
+        ordered.push(found)
+        byId.delete(id)
+      }
+    }
+    for (const rest of byId.values()) ordered.push(rest)
+    return ordered
+  }, [todos, optimisticOrder])
   const completedTodos = React.useMemo(
     () => todos.filter((item) => !isDailyTodo(item) && item.done),
     [todos]
   )
   const pendingTotalCount = dailyPendingTodos.length + activeTodos.length
+
+  function startTodoDrag(
+    event: React.PointerEvent<HTMLButtonElement>,
+    group: TodoSortGroup,
+    todoId: string,
+    groupIds: string[]
+  ) {
+    if (event.pointerType === "mouse" && event.button !== 0) return
+    if (busy || editingId !== null || completingIds.size > 0 || groupIds.length < 2) {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+
+    cleanupDragRef.current?.()
+    const pointerId = event.pointerId
+    const initialState: TodoDragState = {
+      group,
+      activeId: todoId,
+      overId: todoId,
+      position: "before",
+    }
+    dragRef.current = initialState
+    setDragState(initialState)
+
+    const resolveDropTarget = (clientY: number) => {
+      const container = listRefs.current[group]
+      if (!container) return
+      const rows = Array.from(
+        container.querySelectorAll<HTMLElement>("[data-todo-drag-id]")
+      )
+      if (rows.length === 0) return
+
+      let chosen: HTMLElement | null = null
+      let position: "before" | "after" = "before"
+      for (const row of rows) {
+        const rect = row.getBoundingClientRect()
+        if (clientY <= rect.bottom) {
+          chosen = row
+          position = clientY < rect.top + rect.height / 2 ? "before" : "after"
+          break
+        }
+      }
+      if (!chosen) {
+        chosen = rows[rows.length - 1] ?? null
+        position = "after"
+      }
+      const overId = chosen?.dataset.todoDragId
+      if (!overId) return
+      const prev = dragRef.current
+      if (
+        prev &&
+        prev.overId === overId &&
+        prev.position === position
+      ) {
+        return
+      }
+      const nextState: TodoDragState = {
+        group,
+        activeId: todoId,
+        overId,
+        position,
+      }
+      dragRef.current = nextState
+      setDragState(nextState)
+    }
+
+    const detach = () => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onEnd)
+      window.removeEventListener("pointercancel", onCancel)
+      cleanupDragRef.current = null
+    }
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return
+      resolveDropTarget(moveEvent.clientY)
+    }
+
+    const onCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return
+      detach()
+      dragRef.current = null
+      setDragState(null)
+    }
+
+    const onEnd = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId !== pointerId) return
+      detach()
+      const finalState = dragRef.current
+      dragRef.current = null
+      setDragState(null)
+      if (!finalState) return
+      const nextIds = moveItemInOrder(
+        groupIds,
+        finalState.activeId,
+        finalState.overId,
+        finalState.position
+      )
+      const changed = nextIds.some((id, idx) => id !== groupIds[idx])
+      if (!changed) return
+      setOptimisticOrder({ group, orderedIds: nextIds })
+      void Promise.resolve(onReorderTodos(group, nextIds)).finally(() => {
+        setOptimisticOrder((prev) =>
+          prev?.group === group && prev.orderedIds === nextIds ? null : prev
+        )
+      })
+    }
+
+    cleanupDragRef.current = detach
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onEnd)
+    window.addEventListener("pointercancel", onCancel)
+  }
 
   async function handleSubmitNew() {
     const text = draft.trim()
@@ -192,22 +356,70 @@ export function TodoPanel({
 
   const periodLabel = PERIOD_LABELS[currentPeriod]
 
-  function renderTodoRow(todo: TodoItem, doneToday = false) {
+  function renderTodoRow(
+    todo: TodoItem,
+    doneToday = false,
+    dragOptions?: { group: TodoSortGroup; groupIds: string[] }
+  ) {
     const daily = isDailyTodo(todo)
     const isEditing = editingId === todo.id
     const isCompleting = !doneToday && completingIds.has(todo.id)
+    const canDrag =
+      Boolean(dragOptions) &&
+      dragOptions!.groupIds.length > 1 &&
+      !doneToday &&
+      !isEditing &&
+      !busy
+    const isDragging =
+      dragState !== null &&
+      dragOptions !== undefined &&
+      dragState.group === dragOptions.group &&
+      dragState.activeId === todo.id
+    const dropPosition =
+      dragState !== null &&
+      dragOptions !== undefined &&
+      dragState.group === dragOptions.group &&
+      dragState.activeId !== todo.id &&
+      dragState.overId === todo.id
+        ? dragState.position
+        : undefined
 
     return (
       <li
         key={todo.id}
+        data-todo-drag-id={dragOptions ? todo.id : undefined}
+        data-dragging={isDragging ? "true" : undefined}
+        data-drop-position={dropPosition}
         className={
           isCompleting
-            ? "group flex items-start gap-2 rounded-lg px-2 py-1.5 opacity-55 transition-[opacity,background-color] duration-[var(--ui-dur-fast)] ease-[var(--ui-ease-out)]"
+            ? "daylog-todo-row group relative flex items-start gap-1.5 rounded-lg px-1.5 py-1.5 opacity-55 transition-[opacity,background-color] duration-[var(--ui-dur-fast)] ease-[var(--ui-ease-out)]"
             : doneToday
-              ? "group flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-sidebar-accent/50"
-              : "group flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-sidebar-accent/70"
+              ? "daylog-todo-row group relative flex items-start gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent/50"
+              : "daylog-todo-row group relative flex items-start gap-1.5 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-sidebar-accent/70"
         }
       >
+        {dragOptions && dragOptions.groupIds.length > 1 && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            tabIndex={canDrag ? 0 : -1}
+            disabled={!canDrag}
+            aria-label={`拖动调整「${todo.text}」顺序`}
+            title="拖动排序"
+            className={
+              isDragging
+                ? "mt-0.5 size-5 shrink-0 touch-none cursor-grabbing p-0 text-brand opacity-100"
+                : "mt-0.5 size-5 shrink-0 touch-none cursor-grab p-0 text-muted-foreground opacity-55 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-65 sm:group-hover:opacity-65 hover:text-foreground active:cursor-grabbing"
+            }
+            onPointerDown={(event) =>
+              startTodoDrag(event, dragOptions.group, todo.id, dragOptions.groupIds)
+            }
+          >
+            <GripVertical aria-hidden="true" className="size-3.5" />
+          </Button>
+        )}
+
         <Button
           type="button"
           variant="ghost"
@@ -460,8 +672,19 @@ export function TodoPanel({
             )}
           </div>
 
-          <ul className="space-y-1">
-            {dailyPendingTodos.map((todo) => renderTodoRow(todo, false))}
+          <ul
+            ref={(el) => {
+              listRefs.current.daily = el
+            }}
+            data-todo-drag-group="daily"
+            className="space-y-1"
+          >
+            {dailyPendingTodos.map((todo) =>
+              renderTodoRow(todo, false, {
+                group: "daily",
+                groupIds: dailyPendingTodos.map((item) => item.id),
+              })
+            )}
             {dailyCompletedTodos.map((todo) => renderTodoRow(todo, true))}
           </ul>
         </div>
@@ -480,8 +703,19 @@ export function TodoPanel({
               计划待办
             </p>
           )}
-          <ul className="space-y-1">
-            {activeTodos.map((todo) => renderTodoRow(todo, false))}
+          <ul
+            ref={(el) => {
+              listRefs.current.normal = el
+            }}
+            data-todo-drag-group="normal"
+            className="space-y-1"
+          >
+            {activeTodos.map((todo) =>
+              renderTodoRow(todo, false, {
+                group: "normal",
+                groupIds: activeTodos.map((item) => item.id),
+              })
+            )}
           </ul>
         </div>
       )}

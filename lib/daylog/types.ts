@@ -1,5 +1,16 @@
 export type PeriodKey = "morning" | "afternoon" | "evening"
 export type TodoRecurrence = "daily"
+export type TodoSortGroup = "daily" | "normal"
+export type WorkoutSplit = "chest" | "back" | "legs"
+
+export interface WorkoutSession {
+  id: string
+  date: string
+  split: WorkoutSplit
+  note?: string | null
+  createdAt: string
+  updatedAt: string
+}
 
 export interface DaylogSettings {
   afternoonStartHour: number
@@ -46,6 +57,7 @@ export interface DaylogStore {
   todos: TodoItem[]
   entries: LogEntry[]
   days: Record<string, DayMeta>
+  workouts: WorkoutSession[]
 }
 
 export interface DaylogPayload {
@@ -140,6 +152,25 @@ export type DaylogAction =
     }
   | {
       type: "clearCompletedTodos"
+    }
+  | {
+      type: "reorderTodos"
+      group: TodoSortGroup
+      orderedIds: string[]
+    }
+  | {
+      type: "setWorkout"
+      date: string
+      split: WorkoutSplit
+      note?: string | null
+    }
+  | {
+      type: "deleteWorkout"
+      date: string
+    }
+  | {
+      type: "restoreWorkout"
+      workout: WorkoutSession
     }
   | {
       type: "logTodoToPeriod"
